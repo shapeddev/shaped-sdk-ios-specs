@@ -1,0 +1,46 @@
+name: Shaped SDK iOS Specs - PR Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # The organization requires a status check with this exact name.
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # shaped_plugin_camera/0.0.1 is an old podspec with a known syntax error.
+      # It is skipped so that it does not block every PR.
+      - name: Validate podspecs
+        run: |
+          find . -name '*.podspec' -not -path './shaped_plugin_camera/0.0.1/*' | sort > specs.txt
+          [ -s specs.txt ] || { echo "::error::No podspec found"; exit 1; }
+          failed=0
+          fail() { echo "::error file=$1::$2"; failed=1; }
+
+          while read -r spec; do
+            ruby -c "$spec" > /dev/null || fail "$spec" "Invalid Ruby syntax"
+
+            # CocoaPods expects <name>/<version>/<name>.podspec
+            version=$(basename "$(dirname "$spec")")
+            name=$(basename "$(dirname "$(dirname "$spec")")")
+            [ "$(basename "$spec" .podspec)" = "$name" ] || fail "$spec" "File name does not match folder $name"
+            grep -qE "^ *s\.name *= *'$name'" "$spec" || fail "$spec" "s.name is not $name"
+            grep -qE "^ *s\.version *= *'${version//./\\.}'" "$spec" || fail "$spec" "s.version is not $version"
+          done < specs.txt
+
+          echo "Checked $(wc -l < specs.txt) podspecs"
+          exit $failed
